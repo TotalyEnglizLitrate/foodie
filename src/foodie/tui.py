@@ -238,6 +238,8 @@ class RestaurantsScreen(Screen[None]):
         super().__init__()
         self.pairs: list[RestaurantPair] = []
         self.preloaded = preloaded
+        # The login state each auth button was last labelled with, keyed by provider.
+        self.logged_in: dict[str, bool] = {}
 
     @property
     def foodie(self) -> "FoodieTui":
@@ -298,6 +300,7 @@ class RestaurantsScreen(Screen[None]):
     def style_auth_button(self, key: str, authed: bool) -> None:
         """Label a provider's auth button for the session state: log out when authed, else log in."""
         provider = self._provider(key)
+        self.logged_in[key] = authed
         button = self.query_one(f"#auth-{key}", Button)
         button.label = f"{provider.display_name}: log out" if authed else f"{provider.display_name}: log in"
         button.variant = "success" if authed else "warning"
@@ -339,7 +342,9 @@ class RestaurantsScreen(Screen[None]):
         event.button.disabled = True
         logger.info("Auth button pressed for %s", provider.display_name)
         try:
-            if await provider.is_authenticated():
+            # Act on the state the label shows. Re-checking here would refresh an expired
+            # token, and a failed refresh would start a login instead of the logout the label asks for.
+            if self.logged_in.get(key, False):
                 await provider.logout()
                 status.update(f"Logged out of {provider.display_name}.")
             else:

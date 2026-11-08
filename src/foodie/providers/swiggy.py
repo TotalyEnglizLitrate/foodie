@@ -220,6 +220,11 @@ class SwiggyProvider(BaseProvider):
         )
         if resp.status_code != 200:
             logger.warning("%s: token request failed (%s)", self.display_name, resp.status_code)
+            if resp.status_code in (400, 401, 403):
+                # The server rejected the refresh token, so the session is dead. Clear it so
+                # is_authenticated() stops reporting a logged-in session.
+                logger.info("%s: refresh token rejected, clearing the session", self.display_name)
+                await self.logout()
             return False
 
         data: dict[str, Any] = resp.json()  # pyright: ignore[reportAny, reportExplicitAny]
