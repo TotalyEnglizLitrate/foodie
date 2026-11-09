@@ -12,12 +12,12 @@ Linux) must be available.
 To run foodie without installing it:
 
 ```sh
-uvx https://github.com/TotalyEnglizLitrate/foodie/releases/download/v0.1.5/foodie-0.1.5-py3-none-any.whl
+uvx https://github.com/TotalyEnglizLitrate/foodie/releases/download/v0.1.6/foodie-0.1.6-py3-none-any.whl
 ```
 
 To install `foodie`
 ```sh
-uv tool install https://github.com/TotalyEnglizLitrate/foodie/releases/download/v0.1.5/foodie-0.1.5-py3-none-any.whl  # or: pipx install ...
+uv tool install https://github.com/TotalyEnglizLitrate/foodie/releases/download/v0.1.6/foodie-0.1.6-py3-none-any.whl  # or: pipx install ...
 foodie
 ```
 
