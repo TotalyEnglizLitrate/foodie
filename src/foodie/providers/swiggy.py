@@ -64,6 +64,9 @@ class SwiggyProvider(BaseProvider):
         self._address_coords: dict[str, tuple[float, float]] = {}
         self._cart_id: str | None = None
         self._order_contexts: dict[str, dict[str, Any]] = {}
+        # Unpaid UPI checkout for the current cart: (request key, placement).
+        # Re-ordering the same cart reuses it instead of placing another order.
+        self._pending_checkout: tuple[str, OrderPlacement] | None = None
 
     @property
     @override
@@ -715,6 +718,7 @@ class SwiggyProvider(BaseProvider):
                 "addressId": self._address_id(address_id),
             },
         )
+        self._pending_checkout = None  # a changed cart supersedes any unpaid order
         cart_data = res.get("data", res) if isinstance(res, dict) else {}
         if isinstance(cart_data, dict) and cart_data.get("cart_id") is not None:
             self._cart_id = str(cart_data["cart_id"])
@@ -722,11 +726,13 @@ class SwiggyProvider(BaseProvider):
 
     @override
     async def clear_cart(self) -> None:
+        self._pending_checkout = None
         _ = await self._call_tool("flush_food_cart", {})
         self._cart_id = None
 
     @override
     async def apply_coupon(self, code: str, address_id: str | None = None) -> Cart:
+        self._pending_checkout = None
         arguments: dict[str, Any] = {
             "couponCode": code.strip(),
             "addressId": self._address_id(address_id),
@@ -961,6 +967,27 @@ class SwiggyProvider(BaseProvider):
             "paymentMethod": payment_method,
             **kwargs,
         }
+        request_key = repr(sorted(args.items(), key=lambda kv: kv[0]))
+        pending = self._pending_checkout
+        if pending and pending[0] == request_key:
+            # Dismissed earlier without paying: reuse that order unless it died.
+            placement = pending[1]
+            paas_id = placement.raw.get("paasId") or placement.raw.get("paas_id")
+            dead = False
+            if paas_id:
+                try:
+                    st = await self.check_payment_status(
+                        placement.order_id, paasId=paas_id
+                    )
+                    dead = any(
+                        w in str(st).upper()
+                        for w in ("FAIL", "EXPIRE", "CANCEL", "DECLIN")
+                    )
+                except Exception:
+                    pass
+            if not dead:
+                return placement
+            self._pending_checkout = None
         res = await self._call_tool("place_food_order", args)
 
         order_id = str(res.get("orderId", ""))
@@ -1000,7 +1027,7 @@ class SwiggyProvider(BaseProvider):
                 "totalAmount": self._as_float(res.get("totalAmount")),
             }
 
-        return OrderPlacement(
+        placement = OrderPlacement(
             order_id=order_id,
             status=(
                 OrderStatus.PENDING_PAYMENT if requires_payment else OrderStatus.PLACED
@@ -1012,6 +1039,9 @@ class SwiggyProvider(BaseProvider):
             poll_interval_ms=cast(int, res.get("pollingIntervalInMs", 5000)),
             raw=res,
         )
+        if requires_payment and order_id:
+            self._pending_checkout = (request_key, placement)
+        return placement
 
     @override
     async def check_payment_status(
