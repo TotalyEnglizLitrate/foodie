@@ -461,7 +461,7 @@ class MenuScreen(Screen[None]):
     CSS = """
     #menu-row { height: 3; }
     #menu-query { width: 1fr; }
-    #veg-only { width: auto; margin: 0 0 0 1; }
+    #veg-only, #non-veg-only { width: auto; margin: 0 0 0 1; }
     #menu-status { height: 2; padding: 0 1; }
     #menu-results { height: 1fr; }
     #menu-grid { height: 1fr; display: none; }
@@ -492,6 +492,7 @@ class MenuScreen(Screen[None]):
         with Horizontal(id="menu-row"):
             yield Input(placeholder="Filter menu…", id="menu-query")
             yield Checkbox("Veg only", id="veg-only")
+            yield Checkbox("Non-veg only", id="non-veg-only")
         yield Static("Loading menus…", id="menu-status")
         table = DataTable(id="menu-results")
         table.cursor_type = "row"
@@ -538,17 +539,27 @@ class MenuScreen(Screen[None]):
         self._prefetch_photos()
 
     @on(Input.Changed, "#menu-query")
-    @on(Checkbox.Changed, "#veg-only")
     async def menu_filter_changed(self) -> None:
+        await self.render_menu()
+
+    @on(Checkbox.Changed, "#veg-only, #non-veg-only")
+    async def diet_filter_changed(self, event: Checkbox.Changed) -> None:
+        # The two diet filters are mutually exclusive.
+        if event.value:
+            other = "#non-veg-only" if event.checkbox.id == "veg-only" else "#veg-only"
+            self.query_one(other, Checkbox).value = False
         await self.render_menu()
 
     def _visible_rows(self, query: str) -> Iterator[tuple[int, tuple[str, object | None, object | None, float]]]:
         veg_only = self.query_one("#veg-only", Checkbox).value
+        non_veg_only = self.query_one("#non-veg-only", Checkbox).value
         for n, row in enumerate(self.menu_items):
             category, swiggy_item, zomato_item, _ = row
             items = [item for item in (swiggy_item, zomato_item) if item]
             names = " ".join(item.name for item in items)
             if veg_only and not all(item.is_veg for item in items):
+                continue
+            if non_veg_only and any(item.is_veg for item in items):
                 continue
             if not query or query in _normalise(names + " " + category):
                 yield n, row
@@ -580,7 +591,11 @@ class MenuScreen(Screen[None]):
     def _update_status(self, rows: list[tuple[str, object | None, object | None, float]]) -> None:
         swiggy = sum(1 for _, swiggy_item, _, _ in rows if swiggy_item)
         zomato = sum(1 for _, _, zomato_item, _ in rows if zomato_item)
-        veg = " (veg only)" if self.query_one("#veg-only", Checkbox).value else ""
+        veg = (
+            " (veg only)" if self.query_one("#veg-only", Checkbox).value
+            else " (non-veg only)" if self.query_one("#non-veg-only", Checkbox).value
+            else ""
+        )
         summary = f"{swiggy} Swiggy items · {zomato} Zomato items{veg}"
         if self.menu_errors:
             summary += " | " + " | ".join(self.menu_errors)
