@@ -50,8 +50,15 @@ async def place_order(
 
 def payment_state(result: dict[str, Any]) -> tuple[str, str]:
     """Reduce a provider's payment-status payload to (paid|failed|pending, text)."""
-    if result.get("is_order_paid") or result.get("is_order_placed"):
-        return "paid", str(result.get("order_status") or "paid")
+    if "is_order_paid" in result:
+        # Zomato reports is_order_placed=True even while payment is outstanding,
+        # so is_order_paid alone decides; failure wording is checked below.
+        if result["is_order_paid"]:
+            return "paid", str(result.get("order_status") or "paid")
+        text = str(result.get("order_status") or result.get("message") or "")
+        if any(w in text.lower() for w in ("fail", "cancel", "expire", "declin", "refund")):
+            return "failed", text
+        return "pending", text or "payment pending"
     data = result.get("data") if isinstance(result.get("data"), dict) else {}
     text = ""
     for source in (result, data):

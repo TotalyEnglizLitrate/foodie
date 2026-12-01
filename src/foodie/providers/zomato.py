@@ -110,7 +110,7 @@ def _status_from_text(
         return OrderStatus.PREPARING
     if "confirm" in t or "accept" in t:
         return OrderStatus.CONFIRMED
-    if "pending" in t or (paid is False and placed is False):
+    if "pending" in t or "incomplete" in t or paid is False:
         return OrderStatus.PENDING_PAYMENT
     return OrderStatus.PLACED
 
@@ -1119,7 +1119,7 @@ class ZomatoProvider(BaseProvider):
         status = _status_from_text(
             item.get("order_status"), paid=item.get("is_order_paid"), placed=placed
         )
-        if status is OrderStatus.PLACED and placed:
+        if status is OrderStatus.PLACED and placed and item.get("is_order_paid") is not False:
             status = OrderStatus.CONFIRMED
         return OrderSummary(
             order_id=str(item.get("order_id", order_id)),
