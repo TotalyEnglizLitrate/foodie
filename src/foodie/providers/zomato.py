@@ -141,6 +141,9 @@ class ZomatoProvider(BaseProvider):
         self._cart_payment_type: str | None = None
         self._cart_restaurant_id: int | None = None
         self._order_totals: dict[str, float] = {}
+        # Unpaid checkout for the current cart: (cart_id, payment_type, placement).
+        # Re-ordering the same cart must reuse it rather than check out again.
+        self._pending_checkout: tuple[str, str, OrderPlacement] | None = None
 
     @property
     @override
@@ -848,6 +851,7 @@ class ZomatoProvider(BaseProvider):
         res = await self._call_tool("create_cart", args)
         cart = self._extract_cart(res)
         self._cart_response = cart
+        self._pending_checkout = None  # a new cart supersedes any unpaid order
         self._cart_payment_type = payment_type
         self._cart_restaurant_id = res_id
         return self._parse_cart(cart)
@@ -859,6 +863,7 @@ class ZomatoProvider(BaseProvider):
         # checkout_cart is called with its cart_id, so discarding it locally is
         # sufficient (and avoids sending create_cart an empty item list).
         self._cart_response = None
+        self._pending_checkout = None
         self._cart_payment_type = None
         self._cart_restaurant_id = None
 
@@ -1043,6 +1048,20 @@ class ZomatoProvider(BaseProvider):
             "cart_id": str(cart_id),
             "payment_method_type": self._payment_type(payment_method),
         }
+        pending = self._pending_checkout
+        if pending and pending[:2] == (args["cart_id"], args["payment_method_type"]):
+            # Dismissed earlier without paying: reuse that order unless it died.
+            try:
+                item = await self._tracking_item(pending[2].order_id)
+            except Exception:
+                item = None
+            if item is not None and _status_from_text(
+                item.get("order_status"),
+                paid=item.get("is_order_paid"),
+                placed=item.get("is_order_placed"),
+            ) not in (OrderStatus.CANCELLED, OrderStatus.FAILED):
+                return pending[2]
+            self._pending_checkout = None
         res = await self._call_tool("checkout_cart", args)
 
         # Contract: {success, is_upi, qr_code (base64 image), upi_link, message,
@@ -1062,7 +1081,7 @@ class ZomatoProvider(BaseProvider):
             res.get("is_upi") or res.get("upi_link") or res.get("qr_code")
         )
 
-        return OrderPlacement(
+        placement = OrderPlacement(
             order_id=order_id,
             status=(
                 OrderStatus.PENDING_PAYMENT if requires_payment else OrderStatus.PLACED
@@ -1074,6 +1093,9 @@ class ZomatoProvider(BaseProvider):
             payment_url=res.get("upi_link"),
             raw=res,
         )
+        if requires_payment:
+            self._pending_checkout = (args["cart_id"], args["payment_method_type"], placement)
+        return placement
 
     async def _tracking_item(self, order_id: str) -> dict[str, Any]:
         """Fetch the tracking entry for ``order_id``.
